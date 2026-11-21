@@ -1,5 +1,13 @@
 # Changelog - Katax CLI
 
+## [1.7.2] - 2026-11-20
+
+### Fixed
+- `katax init` scaffolded new projects pinned to `katax-core@^1.6.6` (asyncRefine before `.transform()`/`.refine()`
+  silently skipped, see katax-ecosystem known-issues.md B9) and `katax-service-manager@^0.6.1` (raw `redis(...)`
+  calls with a numeric arg — `RedisTransport`'s `maxLen`, `CacheService`'s ttl/seconds/increment — threw
+  `"arguments[N] must be of type string | Buffer"`, fixed in 0.6.2). Bumped to `^1.6.7` / `^0.6.2`.
+
 ## [1.7.1] - 2026-10-19
 
 ### Added

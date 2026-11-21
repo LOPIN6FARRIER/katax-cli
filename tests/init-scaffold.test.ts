@@ -45,8 +45,8 @@ describe("katax init scaffold", () => {
 
   it("pins current katax versions and bcryptjs 3, only the needed peers", () => {
     const pkg = JSON.parse(renderPackageJson(base));
-    expect(pkg.dependencies["katax-core"]).toBe("^1.6.6");
-    expect(pkg.dependencies["katax-service-manager"]).toBe("^0.6.1");
+    expect(pkg.dependencies["katax-core"]).toBe("^1.6.7");
+    expect(pkg.dependencies["katax-service-manager"]).toBe("^0.6.2");
     expect(pkg.dependencies.bcryptjs).toMatch(/^\^3/);
     expect(pkg.dependencies.pg).toBeDefined();
     expect(pkg.dependencies["swagger-ui-express"]).toBeDefined();

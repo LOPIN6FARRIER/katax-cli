@@ -9,8 +9,8 @@ import { readProjectTemplate } from "../resource/project-files.js";
  * copied from templates/project/src; the rest depends on the answers.
  */
 
-export const KATAX_CORE_VERSION = "^1.6.6";
-export const KATAX_SERVICE_MANAGER_VERSION = "^0.6.1";
+export const KATAX_CORE_VERSION = "^1.6.7";
+export const KATAX_SERVICE_MANAGER_VERSION = "^0.6.2";
 
 /** Static files every project gets (relative to src/). */
 const BASE_FILES = [
