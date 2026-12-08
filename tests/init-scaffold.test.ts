@@ -3,6 +3,7 @@ import path from "path";
 import { describe, expect, it } from "vitest";
 import {
   renderApp,
+  renderEcosystem,
   renderEnv,
   renderIndex,
   renderPackageJson,
@@ -24,6 +25,7 @@ const base: ProjectConfig = {
   authentication: "jwt",
   useWebSocket: false,
   useSeparateSocketPort: false,
+  useCron: false,
   socketPort: 3001,
   useRegistry: false,
   registryMode: "none",
@@ -46,7 +48,7 @@ describe("katax init scaffold", () => {
   it("pins current katax versions and bcryptjs 3, only the needed peers", () => {
     const pkg = JSON.parse(renderPackageJson(base));
     expect(pkg.dependencies["katax-core"]).toBe("^1.6.7");
-    expect(pkg.dependencies["katax-service-manager"]).toBe("^0.6.2");
+    expect(pkg.dependencies["katax-service-manager"]).toBe("^0.7.0");
     expect(pkg.dependencies.bcryptjs).toMatch(/^\^3/);
     expect(pkg.dependencies.pg).toBeDefined();
     expect(pkg.dependencies["swagger-ui-express"]).toBeDefined();
@@ -57,6 +59,11 @@ describe("katax init scaffold", () => {
     expect(none.dependencies.pg).toBeUndefined();
     expect(none.dependencies.jsonwebtoken).toBeUndefined();
     expect(none.dependencies.redis).toBeDefined();
+    expect(none.dependencies["node-cron"]).toBeUndefined();
+
+    const cron = JSON.parse(renderPackageJson({ ...base, useCron: true }));
+    expect(cron.dependencies["node-cron"]).toBeDefined();
+    expect(cron.devDependencies["@types/pg"]).toBeDefined();
   });
 
   it(".env has real secrets, .env.example only placeholders", () => {
@@ -69,26 +76,56 @@ describe("katax init scaffold", () => {
     expect(example).not.toContain("secret\n");
   });
 
-  it("index.ts loads .env first, connects what was chosen and prints the route map", () => {
+  it("index.ts loads .env first, connects the infra modules and registers the HTTP server last", () => {
     const index = renderIndex(base);
     expect(index.split("\n").find((l) => l.startsWith("import"))).toBe("import 'dotenv/config';");
-    expect(index).toContain("type: 'postgresql'");
-    expect(index).not.toContain("type: 'redis'");
+    expect(index).not.toContain("katax.database(");
+    expect(index).not.toContain("katax.socket(");
+    expect(index).toContain("await connectPostgres();");
+    expect(index).not.toContain("connectRedis");
+    expect(index).toContain("shutdownTimeoutMs: 10_000");
     expect(index).toContain("printStartupRoutes(app, 'my-api'");
     expect(renderIndex({ ...base, listRoutes: false })).not.toContain("printStartupRoutes");
+    // http is registered after every other resource, so it closes first
+    expect(index.indexOf("await connectPostgres();")).toBeLessThan(index.indexOf("await listen("));
 
-    const ws = renderIndex({ ...base, useWebSocket: true, useRedis: true });
-    expect(ws).toContain("createServer(app)");
-    expect(ws).toContain("katax.socket({ name: 'main', httpServer })");
-    expect(ws).toContain("type: 'redis'");
+    const ws = renderIndex({ ...base, useWebSocket: true, useRedis: true, useCron: true });
+    expect(ws).toContain("await connectRedis();");
+    expect(ws).toContain("registerJobs();");
+    expect(ws.indexOf("await connectRedis();")).toBeLessThan(ws.indexOf("registerJobs();"));
+    // same port: attached after listen() so sockets close before the HTTP server drains
+    expect(ws.indexOf("await listen(")).toBeLessThan(ws.indexOf("createSocketServer(server)"));
 
     const separate = renderIndex({ ...base, useWebSocket: true, useSeparateSocketPort: true, socketPort: 3101 });
-    expect(separate).toContain("katax.socket({ name: 'main', port: 3101 })");
-    expect(separate).not.toContain("createServer");
+    expect(separate).toContain("createSocketServer(3101);");
+    expect(separate).not.toContain("createSocketServer(server)");
 
     const hooks = renderIndex({ ...base, useRegistry: true, registryMode: "url", useLifecycleHooks: true });
-    expect(hooks).toMatch(/prettyPrint: katax\.isDev\n {6}\},\n {6}registry: \{/);
+    expect(hooks).toMatch(/prettyPrint: katax\.isDev\n {6}\},\n {6}shutdownTimeoutMs: 10_000,\n {6}registry: \{/);
     expect(hooks).toMatch(/\n {6}\},\n {6}hooks: \{/);
+  });
+
+  it("writes only the chosen infra modules, cron with a Redis lock only when Redis exists", () => {
+    const paths = (config: ProjectConfig) =>
+      scaffoldProject("/p", config).files.map((f) => path.relative("/p", f.path).replace(/\\/g, "/"));
+
+    expect(paths(base)).toEqual(expect.arrayContaining(["src/infra/http.ts", "src/infra/postgres.ts"]));
+    expect(paths(base)).not.toContain("src/infra/redis.ts");
+    expect(paths(base)).not.toContain("src/jobs.ts");
+
+    const withCron = (useRedis: boolean) =>
+      scaffoldProject("/p", { ...base, useCron: true, useRedis }).files.find((f) =>
+        f.path.endsWith(path.join("infra", "cron.ts")),
+      )!.content;
+    expect(withCron(true)).toContain("import { getRedis } from './redis.js';");
+    expect(withCron(true)).not.toContain("@katax:");
+    expect(withCron(false)).not.toContain("getRedis");
+    expect(withCron(false)).not.toContain("randomUUID");
+    expect(paths({ ...base, useCron: true })).toContain("src/jobs.ts");
+  });
+
+  it("ecosystem gives katax time to shut down", () => {
+    expect(renderEcosystem(base)).toContain("kill_timeout: 12000");
   });
 
   it("app.ts mounts docs, the API router, 404 and the error middleware in order", () => {

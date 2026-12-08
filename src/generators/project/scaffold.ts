@@ -3,6 +3,7 @@ import path from "path";
 import type { ProjectConfig } from "../../types/index.js";
 import type { PlannedFile } from "../resource/project-files.js";
 import { readProjectTemplate } from "../resource/project-files.js";
+import { INFRA_SPECS, renderInfraFile, type InfraName } from "../infra.js";
 
 /**
  * Everything `katax init` writes, as a list of files. Static files are
@@ -10,7 +11,7 @@ import { readProjectTemplate } from "../resource/project-files.js";
  */
 
 export const KATAX_CORE_VERSION = "^1.6.7";
-export const KATAX_SERVICE_MANAGER_VERSION = "^0.6.2";
+export const KATAX_SERVICE_MANAGER_VERSION = "^0.7.0";
 
 /** Static files every project gets (relative to src/). */
 const BASE_FILES = [
@@ -37,6 +38,17 @@ const BASE_FILES = [
 const DATABASE_FILES = ["shared/db.ts"];
 const JWT_FILES = ["shared/jwt.utils.ts", "shared/password.utils.ts", "middleware/auth.middleware.ts"];
 
+/** src/infra/* modules this project gets (http always). */
+export function infraModules(config: ProjectConfig): InfraName[] {
+  return [
+    "http",
+    ...(config.database === "postgresql" ? (["postgres"] as const) : []),
+    ...(config.useRedis ? (["redis"] as const) : []),
+    ...(config.useWebSocket ? (["socket"] as const) : []),
+    ...(config.useCron ? (["cron"] as const) : []),
+  ];
+}
+
 export function staticFiles(config: ProjectConfig): string[] {
   return [
     ...BASE_FILES,
@@ -48,7 +60,6 @@ export function staticFiles(config: ProjectConfig): string[] {
 // ==================== package.json ====================
 
 export function renderPackageJson(config: ProjectConfig): string {
-  const pg = config.database === "postgresql";
   const jwt = config.authentication === "jwt";
   const pkg = {
     name: config.name,
@@ -79,9 +90,7 @@ export function renderPackageJson(config: ProjectConfig): string {
       dotenv: "^16.4.7",
       "pino-pretty": "^13.0.0",
       "swagger-ui-express": "^5.0.1",
-      ...(pg ? { pg: "^8.13.1" } : {}),
-      ...(config.useRedis ? { redis: "^4.7.0" } : {}),
-      ...(config.useWebSocket ? { "socket.io": "^4.8.1" } : {}),
+      ...Object.assign({}, ...infraModules(config).map((name) => INFRA_SPECS[name].dependencies)),
       ...(jwt ? { jsonwebtoken: "^9.0.2", bcryptjs: "^3.0.2" } : {}),
     }),
     devDependencies: sortKeys({
@@ -90,7 +99,7 @@ export function renderPackageJson(config: ProjectConfig): string {
       "@types/cookie-parser": "^1.4.8",
       "@types/node": "^22.10.0",
       "@types/swagger-ui-express": "^4.1.7",
-      ...(pg ? { "@types/pg": "^8.11.10" } : {}),
+      ...Object.assign({}, ...infraModules(config).map((name) => INFRA_SPECS[name].devDependencies)),
       ...(jwt ? { "@types/jsonwebtoken": "^9.0.7" } : {}),
       typescript: "^5.9.3",
       tsx: "^4.19.2",
@@ -202,15 +211,21 @@ export function renderEnv(config: ProjectConfig, real: boolean): string {
 // ==================== src/index.ts ====================
 
 export function renderIndex(config: ProjectConfig): string {
-  const sharedSocket = config.useWebSocket && !config.useSeparateSocketPort;
+  const infra = new Set(infraModules(config));
+  const separateSocket = config.useWebSocket && config.useSeparateSocketPort;
   const imports = [
     "// Load .env before anything reads process.env (the logger config below reads LOG_LEVEL/NODE_ENV",
     "// while building the init() options, before katax could load it with loadEnv).",
     "import 'dotenv/config';",
+    "import { createServer } from 'http';",
     "import { katax } from 'katax-service-manager';",
+    "import app from './app.js';",
+    "import { listen } from './infra/http.js';",
   ];
-  if (sharedSocket) imports.push("import { createServer } from 'http';");
-  imports.push("import app from './app.js';");
+  if (infra.has("postgres")) imports.push("import { connectPostgres } from './infra/postgres.js';");
+  if (infra.has("redis")) imports.push("import { connectRedis } from './infra/redis.js';");
+  if (infra.has("socket")) imports.push("import { createSocketServer } from './infra/socket.js';");
+  if (infra.has("cron")) imports.push("import { registerJobs } from './jobs.js';");
   if (config.listRoutes) imports.push("import { printStartupRoutes } from './shared/startup-routes.utils.js';");
 
   const initOptions: string[] = [
@@ -218,6 +233,7 @@ export function renderIndex(config: ProjectConfig): string {
     "        level: katax.env('LOG_LEVEL', 'info') as 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal',",
     "        prettyPrint: katax.isDev",
     "      }",
+    "      shutdownTimeoutMs: 10_000",
   ];
   if (config.useRegistry && config.registryMode === "url") {
     initOptions.push(
@@ -246,77 +262,39 @@ export function renderIndex(config: ProjectConfig): string {
       "      }",
     );
   }
-  // join option blocks with commas between top-level entries
   const initBlock = joinTopLevel(initOptions);
 
   const body: string[] = [];
   body.push("    await katax.init({", initBlock, "    });");
+  body.push(
+    "",
+    "    // Each infra module creates its client and registers it with katax, which closes them",
+    "    // last-registered-first on SIGTERM/SIGINT and reports them in /api/health.",
+  );
+  if (infra.has("postgres")) body.push("    await connectPostgres();");
+  if (infra.has("redis")) body.push("    await connectRedis();");
+  if (infra.has("cron")) body.push("    registerJobs();");
+  if (separateSocket) body.push(`    createSocketServer(${config.socketPort});`);
 
-  if (config.database === "postgresql") {
-    body.push(
-      "",
-      "    await katax.database({",
-      "      name: 'main',",
-      "      type: 'postgresql',",
-      "      connection: {",
-      "        host: katax.envRequired('DB_HOST'),",
-      "        port: katax.env('DB_PORT', 5432),",
-      "        database: katax.envRequired('DB_NAME'),",
-      "        user: katax.envRequired('DB_USER'),",
-      "        password: katax.envRequired('DB_PASSWORD')",
-      "      }",
-      "    });",
-    );
+  body.push(
+    "",
+    `    const PORT = katax.env('PORT', ${config.port});`,
+    "    // Registered last, so it stops taking requests before the resources above close.",
+    "    const server = await listen(createServer(app), PORT);",
+  );
+  if (config.useWebSocket && !separateSocket) {
+    body.push("    createSocketServer(server); // same port as Express");
   }
-  if (config.useRedis) {
-    body.push(
-      "",
-      "    await katax.database({",
-      "      name: 'redis',",
-      "      type: 'redis',",
-      "      connection: {",
-      "        host: katax.env('REDIS_HOST', 'localhost'),",
-      "        port: katax.env('REDIS_PORT', 6379),",
-      "        password: katax.env('REDIS_PASSWORD') || undefined,",
-      "        db: katax.env('REDIS_DB', 0)",
-      "      }",
-      "    });",
-    );
-  }
-
-  body.push("", `    const PORT = katax.env('PORT', ${config.port});`);
-  const listenCallback: string[] = [
-    "      katax.logger.info({ message: `Server running on http://localhost:${PORT}` });",
-  ];
-  if (config.useWebSocket && config.useSeparateSocketPort) {
-    listenCallback.push(`      katax.logger.info({ message: 'WebSocket running on port ${config.socketPort}' });`);
-  }
+  body.push("    katax.logger.info({ message: `Server running on http://localhost:${PORT}` });");
   if (config.listRoutes) {
-    listenCallback.push(`      printStartupRoutes(app, '${config.name}', \`http://localhost:\${PORT}\`);`);
-  }
-
-  if (sharedSocket) {
-    body.push(
-      "    const httpServer = createServer(app);",
-      "    await katax.socket({ name: 'main', httpServer }); // Socket.IO on the same port as Express",
-      "",
-      "    httpServer.listen(PORT, () => {",
-      ...listenCallback,
-      "    });",
-    );
-  } else {
-    if (config.useWebSocket) {
-      body.push(`    await katax.socket({ name: 'main', port: ${config.socketPort} });`);
-    }
-    body.push("    app.listen(PORT, () => {", ...listenCallback, "    });");
+    body.push(`    printStartupRoutes(app, '${config.name}', \`http://localhost:\${PORT}\`);`);
   }
 
   body.push(
     "",
     "    katax.onShutdown(async () => {",
-    "      // close your own resources here (katax closes databases, sockets and cron itself)",
+    "      // runs first on shutdown; register anything else you open with katax.register()",
     "    });",
-    "    // SIGTERM/SIGINT -> katax.shutdown() are registered by katax.init()",
   );
 
   return [
@@ -327,6 +305,7 @@ export function renderIndex(config: ProjectConfig): string {
     ...body,
     "  } catch (error) {",
     "    console.error('Failed to start application:', error);",
+    "    await katax.shutdown().catch(() => undefined);",
     "    process.exit(1);",
     "  }",
     "}",
@@ -334,6 +313,26 @@ export function renderIndex(config: ProjectConfig): string {
     "void bootstrap();",
     "",
   ].join("\n");
+}
+
+/** src/jobs.ts: where the project's cron jobs are scheduled. */
+export function renderJobs(): string {
+  return `import { schedule } from './infra/cron.js';
+
+/**
+ * Schedule the API's cron jobs here (called once from src/index.ts).
+ * Keep each task thin: call a service or repository, don't put SQL here.
+ */
+export function registerJobs(): void {
+  // schedule({
+  //   name: 'cleanup-expired-sessions',
+  //   schedule: '0 3 * * *',
+  //   timezone: 'America/Mexico_City',
+  //   task: () => deleteExpiredSessions(),
+  // });
+  void schedule;
+}
+`;
 }
 
 /** Adds the commas between `key: {...}` blocks of an object literal written line by line. */
@@ -458,6 +457,9 @@ module.exports = {
       script: 'dist/index.js',
       instances: 1,
       exec_mode: 'fork',
+      // katax closes the HTTP server, sockets, cron and pools on SIGINT; give it time
+      // (PM2's default is 1.6s) - longer than shutdownTimeoutMs in src/index.ts.
+      kill_timeout: 12000,
       env: { NODE_ENV: 'production' }
     }
   ]
@@ -498,11 +500,12 @@ controller, handler and routes. Migrations are written to \`migrations/\`.
 src/
 ├── api/            # one folder per resource + routes.ts
 ├── config/         # cors
+├── infra/          # clients: http, postgres, redis, socket, cron (registered with katax)
 ├── middleware/     # auth, errors, logging, api keys
 ├── shared/         # api/errors/null/validation/pagination/db/openapi utils
 ├── types/          # db.types.ts (row types), api.types.ts
 ├── app.ts          # express app
-└── index.ts        # katax bootstrap
+${config.useCron ? "├── jobs.ts         # cron jobs (schedule())\n" : ""}└── index.ts        # katax bootstrap
 \`\`\`
 `;
 }
@@ -532,7 +535,11 @@ export function scaffoldProject(projectPath: string, config: ProjectConfig): Sca
     file("src/app.ts", renderApp(config)),
     file("src/api/routes.ts", renderRoutes(config)),
     ...staticFiles(config).map((relative) => file(`src/${relative}`, readProjectTemplate(relative))),
+    ...infraModules(config).map((name) =>
+      file(`src/${INFRA_SPECS[name].file}`, renderInfraFile(name, { redis: config.useRedis })),
+    ),
   ];
+  if (config.useCron) files.push(file("src/jobs.ts", renderJobs()));
   if (config.database === "postgresql") files.push(file("migrations/.gitkeep", ""));
   return { files };
 }

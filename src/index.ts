@@ -13,6 +13,7 @@ import { readFileSync } from "fs";
 import { fileURLToPath } from "url";
 import { dirname, join } from "path";
 import { initCommand } from "./commands/init.js";
+import { addInfraCommand } from "./commands/add-infra.js";
 import { addEndpointCommand } from "./commands/add-endpoint.js";
 import { infoCommand } from "./commands/info.js";
 import {
@@ -57,7 +58,17 @@ program
 // Add command - Add resources to project
 const addCommand = program
   .command("add")
-  .description("Add a resource: katax add endpoint <path> [options]");
+  .description("Add a resource or an infra module: katax add endpoint <path> | katax add infra <modules...>");
+
+addCommand
+  .command("infra <modules...>")
+  .description(
+    "Generate src/infra/<module>.ts (http, postgres, redis, cron, socket): the client, created by the app " +
+      "and registered with katax.register(). Example: katax add infra postgres redis cron",
+  )
+  .option("-d, --dry-run", "Show what would be created without writing")
+  .option("-f, --force", "Overwrite existing infra files")
+  .action(addInfraCommand);
 
 function withEndpointOptions(command: Command): Command {
   return command

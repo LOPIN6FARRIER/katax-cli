@@ -45,16 +45,19 @@ Creates the project and installs dependencies. Options: `-f/--force`, `--pm npm|
 `--write-npmrc`, `--no-install`.
 
 Prompts: description, database (PostgreSQL or none), Redis, authentication (JWT or none), WebSocket (same port
-or a separate one), Katax registry, lifecycle hooks, **print the endpoint map at startup**, port, git, package
-manager.
+or a separate one), cron jobs, Katax registry, lifecycle hooks, **print the endpoint map at startup**, port, git,
+package manager.
 
 Always included (no prompt): katax-core validation, katax-service-manager (singleton), OpenAPI 3.1 docs at
 `/docs`, the shared utilities every resource uses, and the public error contract.
 
 - `.env` gets real values (generated JWT secrets); `.env.example` only placeholders (commit this one).
-- `index.ts` loads `.env` first (`import 'dotenv/config'`), connects PostgreSQL/Redis/Socket.IO as chosen and,
-  if you said yes, prints the endpoint map with `printStartupRoutes()` (otherwise the helper is generated but
-  not called).
+- `src/infra/` holds the clients the app creates itself (see [`katax add infra`](#katax-add-infra-modules)):
+  `http.ts` always, plus `postgres.ts`, `redis.ts`, `socket.ts` and `cron.ts` (+ `src/jobs.ts`) as chosen.
+- `index.ts` loads `.env` first (`import 'dotenv/config'`), calls `katax.init()`, connects the infra modules,
+  starts the HTTP server last (so it closes first) and, if you said yes, prints the endpoint map with
+  `printStartupRoutes()`.
+- `ecosystem.config.cjs` sets `kill_timeout: 12000` so PM2 lets katax finish the graceful shutdown.
 - `app.ts`: async-errors patch, `trust proxy`, Helmet, CORS from `ALLOWED_ORIGINS`, `/api` rate limit,
   `mountApiDocs()`, `/api` 404 and the error middleware.
 - `api/routes.ts`: public routes, then `router.use(requireAuth)` (JWT projects); private routers go after it.
@@ -114,6 +117,30 @@ read from its row type). Missing shared files (`api.utils`, `errors.utils`, `nul
 `openapi.utils`...) and `auth.middleware.ts` are created; existing ones are never overwritten.
 
 The generated SQL targets PostgreSQL.
+
+### `katax add infra <modules...>`
+
+Generates `src/infra/<module>.ts` for `http`, `postgres`, `redis`, `cron` and `socket`. Each module creates the
+native client (pg `Pool`, node-redis, socket.io `Server`, node-cron, `http.Server`), adds the `'error'`
+listener, and registers it with `katax.register()` (katax-service-manager 0.7+), which closes it on shutdown
+(last registered first) and reports it in `/api/health`. katax no longer owns the connections.
+
+```bash
+katax add infra postgres redis cron     # --dry-run to preview, --force to overwrite
+```
+
+- `postgres`: `connectPostgres()` / `getPool()`. Also rewrites `src/shared/db.ts` when it still uses the
+  deprecated `katax.db()`; `db().query<Row[]>()` and `withTransaction()` keep their API, so repositories don't
+  change.
+- `redis`: `connectRedis()` / `getRedis()`. Blocking commands need `getRedis().duplicate()`.
+- `cron`: `schedule({ name, schedule, task, timezone?, runOnStart? })`. No overlapping runs; on shutdown it stops
+  the schedule and waits for running jobs. With `src/infra/redis.ts` present, each run takes a Redis lock
+  (`lock: { ttlMs }`, `lock: false` to skip) so it runs once across PM2 instances.
+- `socket`: `createSocketServer(server | port)` / `getIo()`, CORS from `cors.config.ts`.
+- `http`: `listen(server, port)` registers the server; `closeHttpServer()` drains in-flight requests (5s grace).
+
+It prints the `npm install` line for missing packages and how to wire each module in `src/index.ts`.
+Existing files are never overwritten without `--force`.
 
 ### `katax info`
 
@@ -185,6 +212,14 @@ Every error response has the same shape (`shared/errors.utils.ts`):
 Controllers `throw notFoundError('Habit')` / `conflictError(...)` for expected errors and end with
 `catch (error) { return toSafeErrorResult(error, { context }) }`: database errors and bugs are logged and the
 client gets a generic 500. A validator that fails (DB down) answers 500, not 422.
+
+## Upgrading from 1.7
+
+katax-service-manager 0.7 deprecates the connections it used to own (`katax.database()`, `db()`, `socket()`,
+`cron()`, `cache()`; removed in 1.0.0, not before 2027-03-08). For each API: `katax add infra http postgres`
+(plus `redis`, `cron`, `socket`), replace the `katax.database()` / `katax.socket()` / `katax.cron()` calls in
+`src/index.ts` with the generated functions, start the HTTP server with `listen()` after them, and add
+`kill_timeout: 12000` to `ecosystem.config.cjs`. Full steps in the katax-service-manager CHANGELOG (0.7.0).
 
 ## Upgrading from 1.6
 

@@ -1,5 +1,30 @@
 # Changelog - Katax CLI
 
+## [1.8.0] - 2026-12-08
+
+Generated APIs create their own clients; katax-service-manager (0.7.0) only manages their lifecycle.
+
+### Added
+- `src/infra/` modules: `http.ts` (always), `postgres.ts`, `redis.ts`, `socket.ts`, `cron.ts`. Each creates the
+  native client with its `'error'` listener and registers it with `katax.register()` (closed on shutdown,
+  last registered first; reported in `/api/health`).
+- `katax add infra <modules...>` (`http`, `postgres`, `redis`, `cron`, `socket`) for existing projects, with
+  `--dry-run` and `--force`. Prints the missing `npm install` line and how to wire each module. Adding
+  `postgres` rewrites a `src/shared/db.ts` that still uses `katax.db()` (same `db()`/`withTransaction()` API).
+- `katax init` asks for cron jobs: `src/infra/cron.ts` + `src/jobs.ts`. With Redis, each job run takes a lock
+  (`SET NX PX` + compare-and-delete release) so it runs once across PM2 instances; runs never overlap and
+  shutdown waits for running jobs.
+- Generated `ecosystem.config.cjs` sets `kill_timeout: 12000` (PM2's 1.6s default cut the graceful shutdown).
+
+### Changed
+- `katax init` pins `katax-service-manager@^0.7.0`. `src/index.ts` no longer calls `katax.database()` /
+  `katax.socket()`: it calls `connectPostgres()`, `connectRedis()`, `registerJobs()`, starts the HTTP server
+  with `listen()` **after** them (so it stops taking requests before the pools close), attaches Socket.IO after
+  `listen()` on the same port, and passes `shutdownTimeoutMs: 10_000`. A failed startup now runs
+  `katax.shutdown()` before exiting.
+- `src/shared/db.ts` uses the pg `Pool` from `src/infra/postgres.ts` (no more `as unknown as ISqlDatabase`).
+  `add endpoint` creates `src/infra/postgres.ts` too when it has to create a missing `db.ts`.
+
 ## [1.7.2] - 2026-11-20
 
 ### Fixed
