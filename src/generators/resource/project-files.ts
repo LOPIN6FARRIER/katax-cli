@@ -34,8 +34,12 @@ export function readProjectTemplate(relativePath: string): string {
 }
 
 export function planMissingSharedFiles(cwd: string, files: readonly string[] = SHARED_FILES): PlannedFile[] {
-  return files
-    .filter((file) => !fs.existsSync(path.join(cwd, "src", file)))
+  const missing = files.filter((file) => !fs.existsSync(path.join(cwd, "src", file)));
+  // A new shared/db.ts reads the pool from infra/postgres.ts.
+  if (missing.includes("shared/db.ts") && !fs.existsSync(path.join(cwd, "src", "infra", "postgres.ts"))) {
+    missing.push("infra/postgres.ts");
+  }
+  return missing
     .map((file) => ({ path: path.join(cwd, "src", file), content: readProjectTemplate(file), action: "create" as const }));
 }
 

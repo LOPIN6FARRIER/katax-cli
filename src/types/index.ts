@@ -19,6 +19,8 @@ export interface ProjectConfig {
   };
   authentication: "jwt" | "none";
   useWebSocket: boolean;
+  /** Scheduled jobs: src/infra/cron.ts (Redis lock when useRedis) + src/jobs.ts */
+  useCron: boolean;
   useSeparateSocketPort: boolean;
   socketPort: number;
   useRegistry: boolean;

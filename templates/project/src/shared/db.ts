@@ -1,24 +1,23 @@
-import { katax } from 'katax-service-manager';
-import type { ISqlDatabase } from 'katax-service-manager';
 import type { PoolClient } from 'pg';
+import { getPool } from '../infra/postgres.js';
 
-/**
- * Typed accessor for the 'main' PostgreSQL connection. Every repository
- * calls this instead of touching `katax.db()` directly, so the return type
- * (`ISqlDatabase`, with a generic `query<T>()`) is consistent everywhere.
- *
- * `katax.db(name)` is publicly typed as the broader `IDatabaseService`
- * (whose `query` is optional, to also cover Mongo/Redis connections); the
- * 'main' connection is always configured as PostgreSQL in src/index.ts, so
- * narrowing to `ISqlDatabase` here is safe.
- */
-export function db(): ISqlDatabase {
-  return katax.db('main') as unknown as ISqlDatabase;
-}
-
-/** Query surface handed to the callback of `withTransaction` (returns rows, like `db().query`). */
+/** Query surface shared by db() and the callback of withTransaction (returns rows). */
 export interface Tx {
   query<T = unknown>(sql: string, params?: unknown[]): Promise<T>;
+}
+
+const pooled: Tx = {
+  query: async <T>(sql: string, params?: unknown[]) =>
+    (await getPool().query(sql, params)).rows as T,
+};
+
+/**
+ * What every repository uses to run SQL: `db().query<Row[]>(sql, params)`
+ * returns the rows. Backed by the pg Pool from src/infra/postgres.ts; use
+ * getPool() directly for anything else (streams, LISTEN/NOTIFY, COPY).
+ */
+export function db(): Tx {
+  return pooled;
 }
 
 /**
@@ -27,11 +26,11 @@ export interface Tx {
  * releases the client.
  */
 export async function withTransaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
-  const client = (await db().getClient()) as PoolClient;
+  const client: PoolClient = await getPool().connect();
   try {
     await client.query('BEGIN');
     const tx: Tx = {
-      query: async <R>(sql: string, params?: unknown[]) => (await client.query(sql, params)).rows as R
+      query: async <R>(sql: string, params?: unknown[]) => (await client.query(sql, params)).rows as R,
     };
     const result = await fn(tx);
     await client.query('COMMIT');

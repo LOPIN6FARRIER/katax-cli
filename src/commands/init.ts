@@ -114,6 +114,12 @@ export async function initCommand(projectName?: string, options: InitOptions = {
       when: (a: { useSeparateSocketPort?: boolean }) => Boolean(a.useSeparateSocketPort),
       validate: portValidator,
     },
+    {
+      type: "confirm",
+      name: "useCron",
+      message: "Add scheduled jobs (cron)? (with Redis: one run across PM2 instances)",
+      default: false,
+    },
     { type: "confirm", name: "useRegistry", message: "Register in a Katax service registry?", default: false },
     {
       type: "list",
@@ -194,6 +200,7 @@ export async function initCommand(projectName?: string, options: InitOptions = {
     authentication: answers.authentication,
     useWebSocket: Boolean(answers.useWebSocket),
     useSeparateSocketPort: Boolean(answers.useSeparateSocketPort),
+    useCron: Boolean(answers.useCron),
     socketPort: answers.socketPort ? parseInt(answers.socketPort, 10) : 3001,
     useRegistry: Boolean(answers.useRegistry),
     registryMode: answers.useRegistry ? (answers.registryMode ?? "url") : "none",
@@ -210,6 +217,7 @@ export async function initCommand(projectName?: string, options: InitOptions = {
   gray(`  Name: ${config.name}`);
   gray(`  Database: ${config.database}${config.useRedis ? " + Redis" : ""}`);
   gray(`  Auth: ${config.authentication}`);
+  gray(`  Cron: ${config.useCron ? (config.useRedis ? "yes (Redis lock)" : "yes") : "no"}`);
   gray(
     `  WebSocket: ${config.useWebSocket ? (config.useSeparateSocketPort ? `port ${config.socketPort}` : "same port") : "no"}`,
   );
