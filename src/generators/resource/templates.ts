@@ -766,18 +766,18 @@ export function renderRoutes(ctx: ResourceContext): string {
     lines.push(`router.${method}('${sub}', docs({ ${doc} }), ${handler});`);
   };
 
-  if (has(ctx, "list")) route("get", "/", `summary: 'List ${labels}'${parentParams}, query: list${P}QuerySchema`, `list${P}Handler`);
-  if (has(ctx, "create")) route("post", "/", `summary: 'Create ${article} ${label}'${parentParams}, body: create${S}Schema`, `create${S}Handler`);
-  if (has(ctx, "get")) route("get", "/:id", `summary: 'Get ${article} ${label}', params: ${s}IdParamSchema`, `get${S}Handler`);
+  if (has(ctx, "list")) route("get", "/", `operationId: 'list${P}', summary: 'List ${labels}'${parentParams}, query: list${P}QuerySchema`, `list${P}Handler`);
+  if (has(ctx, "create")) route("post", "/", `operationId: 'create${S}', summary: 'Create ${article} ${label}'${parentParams}, body: create${S}Schema`, `create${S}Handler`);
+  if (has(ctx, "get")) route("get", "/:id", `operationId: 'get${S}', summary: 'Get ${article} ${label}', params: ${s}IdParamSchema`, `get${S}Handler`);
   if (has(ctx, "update")) {
     route(
       "patch",
       "/:id",
-      `summary: 'Update ${article} ${label}', description: 'Only the fields sent change; null clears optional fields.', params: ${s}IdParamSchema, body: update${S}Schema`,
+      `operationId: 'update${S}', summary: 'Update ${article} ${label}', description: 'Only the fields sent change; null clears optional fields.', params: ${s}IdParamSchema, body: update${S}Schema`,
       `update${S}Handler`,
     );
   }
-  if (has(ctx, "delete")) route("delete", "/:id", `summary: 'Delete ${article} ${label}', params: ${s}IdParamSchema`, `delete${S}Handler`);
+  if (has(ctx, "delete")) route("delete", "/:id", `operationId: 'delete${S}', summary: 'Delete ${article} ${label}', params: ${s}IdParamSchema`, `delete${S}Handler`);
 
   lines.push("");
   lines.push("export default router;");

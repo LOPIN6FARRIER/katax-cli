@@ -173,9 +173,12 @@ describe("templates", () => {
   it("routes carry OpenAPI docs()", () => {
     const out = renderRoutes(context("habits"));
     expect(out).toContain(
-      "router.get('/', docs({ summary: 'List habits', query: listHabitsQuerySchema }), listHabitsHandler);",
+      "router.get('/', docs({ operationId: 'listHabits', summary: 'List habits', query: listHabitsQuerySchema }), listHabitsHandler);",
     );
     expect(out).toContain("body: updateHabitSchema");
+    for (const id of ["listHabits", "createHabit", "getHabit", "updateHabit", "deleteHabit"]) {
+      expect(out).toContain(`operationId: '${id}'`);
+    }
   });
 
   it("only the requested methods are generated", () => {
