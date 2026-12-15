@@ -9,6 +9,13 @@
  * docs() is a no-op middleware carrying metadata. At boot the router tree is
  * walked (route-map.utils.ts), so the document always matches the code: no
  * generation step, no openapi.json to copy into dist/.
+ *
+ * Responses: name the schemas clients will turn into types with named(), so
+ * generators (TypeTide, openapi-typescript) keep the name instead of guessing:
+ *
+ *   const Habit = named('Habit', habitResponseSchema);
+ *   router.get('/:id', docs({ operationId: 'getHabit', summary: 'Get a habit', response: Habit }), getHabitHandler);
+ *   router.get('/', docs({ operationId: 'listHabits', summary: 'List habits', response: arrayOf(Habit), paginated: true }), listHabitsHandler);
  */
 import type { Application, Request, RequestHandler, Response } from 'express';
 import swaggerUi from 'swagger-ui-express';
@@ -35,19 +42,64 @@ export interface RouteDoc {
   /** Defaults to the resource segment after /api. */
   tags?: string[];
   /** URL params schema (e.g. the `:id` validator). */
-  params?: JsonSchemaSource;
+  params?: JsonSchemaSource | JsonSchema;
   /** Query string schema. */
-  query?: JsonSchemaSource;
+  query?: JsonSchemaSource | JsonSchema;
   /** JSON body schema. */
-  body?: JsonSchemaSource;
+  body?: JsonSchemaSource | JsonSchema;
   /** Schema of `data` in the success envelope (katax schema or plain JSON Schema). */
   response?: JsonSchemaSource | JsonSchema;
   /** Success status code (default 200, 201 for POST). */
   status?: number;
+  /** Adds the pagination fields (currentPage, totalPages...) next to `data`, as createResponse.success() sends them. */
+  paginated?: boolean;
   deprecated?: boolean;
 }
 
 const DOC_KEY = '__kataxRouteDoc';
+
+/**
+ * Named schemas, emitted under components.schemas. Clients that generate types
+ * from the document keep these names instead of guessing one from the path.
+ */
+const namedSchemas = new Map<string, JsonSchemaSource | JsonSchema>();
+
+/**
+ * Registers a schema as components.schemas[name] and returns a $ref to it.
+ * Use it in docs({ body, response }): `response: named('Habit', habitResponseSchema)`.
+ */
+export function named(name: string, source: JsonSchemaSource | JsonSchema): JsonSchema {
+  const existing = namedSchemas.get(name);
+  if (existing && existing !== source) {
+    throw new Error(`OpenAPI schema name "${name}" is already used by another schema`);
+  }
+  namedSchemas.set(name, source);
+  return { $ref: `#/components/schemas/${name}` };
+}
+
+/**
+ * The schema with some properties replaced, typically by a named() $ref so a
+ * nested object gets its own model name:
+ * withProperties(habitResponseSchema, { reminders: arrayOf(named('Reminder', reminderResponseSchema)) }).
+ */
+export function withProperties(source: JsonSchemaSource | JsonSchema, overrides: Record<string, JsonSchema>): JsonSchema {
+  const schema = toSchema(source) ?? {};
+  return { ...schema, properties: { ...(schema.properties ?? {}), ...overrides } };
+}
+
+/** `{ type: 'array', items }` for a list response. */
+export function arrayOf(items: JsonSchemaSource | JsonSchema): JsonSchema {
+  return { type: 'array', items: toSchema(items) };
+}
+
+/** Top-level pagination fields of a list response (see pagination.utils.ts buildPaginationMeta). */
+const PAGINATION_PROPERTIES = {
+  currentPage: { type: 'integer' },
+  totalPages: { type: 'integer' },
+  totalItems: { type: 'integer' },
+  totalCount: { type: 'integer' },
+  hasMorePages: { type: 'boolean' }
+};
 
 type DocHandler = RequestHandler & { [DOC_KEY]?: RouteDoc };
 
@@ -91,6 +143,8 @@ export interface OpenApiOptions {
   serverUrl?: string;
   /** Only paths starting with this prefix are documented. Default '/api'. */
   pathPrefix?: string;
+  /** Paths starting with any of these are left out (e.g. MCP / OAuth protocol endpoints). */
+  excludePrefixes?: string[];
 }
 
 export function buildOpenApiDocument(app: Application, options: OpenApiOptions): Record<string, unknown> {
@@ -100,9 +154,11 @@ export function buildOpenApiDocument(app: Application, options: OpenApiOptions):
 
   for (const endpoint of listEndpoints(app)) {
     if (!endpoint.path.startsWith(prefix)) continue;
+    if (options.excludePrefixes?.some((excluded) => endpoint.path.startsWith(excluded))) continue;
     const doc = endpoint.handlers.map((h) => (h as DocHandler)[DOC_KEY]).find(Boolean);
 
-    const openApiPath = endpoint.path.replace(/:([A-Za-z0-9_]+)/g, '{$1}');
+    // ":section(home|music)" -> "{section}": the inline regexp is Express-only.
+    const openApiPath = endpoint.path.replace(/:([A-Za-z0-9_]+)(\([^)]*\))?/g, '{$1}');
     const pathParamNames = [...endpoint.path.matchAll(/:([A-Za-z0-9_]+)/g)].map((m) => m[1]!);
     const method = endpoint.method.toLowerCase();
 
@@ -146,11 +202,17 @@ export function buildOpenApiDocument(app: Application, options: OpenApiOptions):
             'application/json': {
               schema: {
                 type: 'object',
-                required: ['success', 'message'],
+                required: [
+                  'success',
+                  'message',
+                  ...(dataSchema ? ['data'] : []),
+                  ...(doc?.paginated ? Object.keys(PAGINATION_PROPERTIES) : [])
+                ],
                 properties: {
                   success: { const: true },
                   message: { type: 'string' },
-                  ...(dataSchema ? { data: dataSchema } : {})
+                  ...(dataSchema ? { data: dataSchema } : {}),
+                  ...(doc?.paginated ? PAGINATION_PROPERTIES : {})
                 }
               }
             }
@@ -172,6 +234,9 @@ export function buildOpenApiDocument(app: Application, options: OpenApiOptions):
     ...(options.serverUrl ? { servers: [{ url: options.serverUrl }] } : {}),
     paths,
     components: {
+      ...(namedSchemas.size > 0
+        ? { schemas: Object.fromEntries([...namedSchemas].map(([name, source]) => [name, toSchema(source)])) }
+        : {}),
       securitySchemes: { bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' } },
       responses: {
         Error: {

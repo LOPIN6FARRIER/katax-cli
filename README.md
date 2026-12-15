@@ -205,6 +205,23 @@ generators) use it for their type and function names instead of guessing them fr
 and stable. `add endpoint` writes one per route (`listHabits`, `createHabit`, `getHabit`, `updateHabit`,
 `deleteHabit`); a repeated one fails when the document is built.
 
+Responses, for clients that generate types from the document:
+
+```ts
+const Habit = named('Habit', habitResponseSchema);           // components.schemas.Habit, keeps its name
+router.get('/', docs({ operationId: 'listHabits', summary: 'List habits', response: arrayOf(Habit), paginated: true }), listHabitsHandler);
+router.get('/:id', docs({ operationId: 'getHabit', summary: 'Get a habit', response: Habit }), getHabitHandler);
+```
+
+- `named(name, schema)` puts the schema under `components.schemas` and returns a `$ref`, so generators keep the
+  name. A name used for two different schemas throws.
+- `withProperties(schema, { reminders: arrayOf(named('Reminder', reminderSchema)) })` gives a nested object its
+  own model.
+- `arrayOf(schema)` for list data; `paginated: true` adds the top-level pagination fields that
+  `createResponse.success()` sends (`currentPage`, `totalPages`, `totalItems`, `totalCount`, `hasMorePages`).
+- `mountApiDocs(app, { excludePrefixes: ['/api/mcp'] })` leaves protocol endpoints out of the document.
+- Inline route regexps (`/:section(home|music)`) are documented as plain `{section}` path params.
+
 ## Errors
 
 Every error response has the same shape (`shared/errors.utils.ts`):
