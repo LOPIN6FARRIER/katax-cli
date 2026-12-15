@@ -4,7 +4,7 @@
  *
  * Each route declares its docs next to the handler with docs():
  *
- *   router.get('/', docs({ summary: 'List habits', query: listHabitsQuerySchema }), listHabitsHandler);
+ *   router.get('/', docs({ operationId: 'listHabits', summary: 'List habits', query: listHabitsQuerySchema }), listHabitsHandler);
  *
  * docs() is a no-op middleware carrying metadata. At boot the router tree is
  * walked (route-map.utils.ts), so the document always matches the code: no
@@ -24,6 +24,12 @@ type JsonSchema = Record<string, unknown> & {
 };
 
 export interface RouteDoc {
+  /**
+   * Unique, stable name of the operation (camelCase: listHabits, getHabit).
+   * Client generators (TypeTide, openapi-typescript, SDKs) name their types
+   * and functions after it instead of guessing from the path.
+   */
+  operationId?: string;
   summary: string;
   description?: string;
   /** Defaults to the resource segment after /api. */
@@ -90,6 +96,7 @@ export interface OpenApiOptions {
 export function buildOpenApiDocument(app: Application, options: OpenApiOptions): Record<string, unknown> {
   const prefix = options.pathPrefix ?? '/api';
   const paths: Record<string, Record<string, unknown>> = {};
+  const operationIds = new Map<string, string>();
 
   for (const endpoint of listEndpoints(app)) {
     if (!endpoint.path.startsWith(prefix)) continue;
@@ -111,7 +118,18 @@ export function buildOpenApiDocument(app: Application, options: OpenApiOptions):
 
     const status = String(doc?.status ?? (endpoint.method === 'POST' ? 201 : 200));
     const dataSchema = toSchema(doc?.response);
+    if (doc?.operationId) {
+      const previous = operationIds.get(doc.operationId);
+      if (previous) {
+        throw new Error(
+          `OpenAPI operationId "${doc.operationId}" is used by ${previous} and ${endpoint.method} ${endpoint.path}`
+        );
+      }
+      operationIds.set(doc.operationId, `${endpoint.method} ${endpoint.path}`);
+    }
+
     const operation: Record<string, unknown> = {
+      ...(doc?.operationId ? { operationId: doc.operationId } : {}),
       tags: doc?.tags ?? [domainOf(endpoint.path)],
       summary: doc?.summary ?? `${endpoint.method} ${endpoint.path}`,
       ...(doc?.description ? { description: doc.description } : {}),

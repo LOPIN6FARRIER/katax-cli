@@ -105,7 +105,7 @@ src/api/<path>/
 ├── <r>.repository.ts   # the only file with SQL: column list, ::text dates, only-defined-keys UPDATE
 ├── <r>.controller.ts   # (userId, input) -> ControllerResult; ownership check (404), toSafeErrorResult
 ├── <r>.handler.ts      # one sendResponse() per route
-└── <r>.routes.ts       # routes with docs({ summary, params, query, body }) for OpenAPI
+└── <r>.routes.ts       # routes with docs({ operationId, summary, params, query, body }) for OpenAPI
 src/types/db.types.ts   # + <Singular>Row
 src/api/routes.ts       # import + mount (after requireAuth, or before it with --public)
 migrations/NNNN_create_<table>.sql
@@ -193,12 +193,17 @@ exact folder, then the folder name.
 There is no generation step. Each route declares its docs next to the handler:
 
 ```ts
-router.post('/', docs({ summary: 'Create a habit', body: createHabitSchema }), createHabitHandler);
+router.post('/', docs({ operationId: 'createHabit', summary: 'Create a habit', body: createHabitSchema }), createHabitHandler);
 ```
 
 At runtime `mountApiDocs()` walks the router (the same walker that prints the endpoint map), turns the
 katax-core schemas into JSON Schema with `toJsonSchema()` and serves `/openapi.json` + Swagger UI at `/docs`.
 Private routes (after `requireAuth`) get `bearerAuth`; error responses follow the public error contract.
+
+`operationId` names the operation in the document. Client generators (TypeTide, openapi-typescript, SDK
+generators) use it for their type and function names instead of guessing them from the path, so keep it unique
+and stable. `add endpoint` writes one per route (`listHabits`, `createHabit`, `getHabit`, `updateHabit`,
+`deleteHabit`); a repeated one fails when the document is built.
 
 ## Errors
 

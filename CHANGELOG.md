@@ -1,5 +1,17 @@
 # Changelog - Katax CLI
 
+## [1.9.0] - 2026-12-14
+
+### Added
+- `docs({ operationId })` in `shared/openapi.utils.ts`: emitted as the operation's `operationId`, so client
+  generators (TypeTide, openapi-typescript, SDKs) name types and functions after it instead of the path.
+  A repeated `operationId` throws when the document is built.
+- `katax add endpoint` writes an `operationId` on every route: `list<Plural>`, `create<Singular>`,
+  `get<Singular>`, `update<Singular>`, `delete<Singular>`.
+
+Existing projects: copy the new `templates/project/src/shared/openapi.utils.ts` (or add the `operationId`
+field and its two blocks by hand) and add `operationId` to each `docs()` call.
+
 ## [1.8.0] - 2026-12-08
 
 Generated APIs create their own clients; katax-service-manager (0.7.0) only manages their lifecycle.
