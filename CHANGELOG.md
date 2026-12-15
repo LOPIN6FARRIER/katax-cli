@@ -1,5 +1,25 @@
 # Changelog - Katax CLI
 
+## [1.10.0] - 2026-12-14
+
+### Added
+- `shared/openapi.utils.ts` (template), for clients that generate types from the document (TypeTide,
+  openapi-typescript):
+  - `named(name, schema)`: emits the schema under `components.schemas` and returns a `$ref`, so the generated
+    type keeps that name. A name reused for a different schema throws.
+  - `withProperties(schema, overrides)`: replaces properties, typically with a `named()` ref so a nested object
+    gets its own model.
+  - `arrayOf(schema)` for list data.
+  - `docs({ paginated: true })`: documents the top-level pagination fields next to `data`.
+  - `docs({ params | query | body })` also take a plain JSON Schema (e.g. a `named()` ref).
+  - `mountApiDocs(app, { excludePrefixes })`: leave paths out (MCP / OAuth protocol endpoints).
+
+### Fixed
+- Routes with an inline regexp (`/:section(home|music)`) were documented as `/{section}(home|music)`; they are now
+  `/{section}`.
+
+Existing projects: copy the new `templates/project/src/shared/openapi.utils.ts`.
+
 ## [1.9.0] - 2026-12-14
 
 ### Added
